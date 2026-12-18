@@ -39,6 +39,11 @@
   summary { cursor:pointer; }
   .bt.pix { background:#32bcad; border-color:#32bcad; color:#06231f; }
   .bt.pix.peq { display:inline-block; width:auto; margin:8px 0 0; padding:5px 12px; font-size:13px; border-radius:99px; border-width:1px; }
+  .parc.sel { background:rgba(50,188,173,.12); margin:0 -18px; padding-left:18px; padding-right:18px; }
+  .marca { width:22px; height:22px; flex:none; margin-top:2px; accent-color:#32bcad; cursor:pointer; }
+  .parc label { font-weight:inherit; display:flex; gap:10px; margin:0; cursor:pointer; flex:1; }
+  .barra { position:sticky; bottom:0; padding:10px 0 12px; background:linear-gradient(transparent, var(--bg) 30%); }
+  .barra .bt { margin:0; box-shadow:0 4px 20px rgba(0,0,0,.5); }
   .pixbox { position:fixed; inset:0; background:rgba(0,0,0,.75); display:flex; align-items:center; justify-content:center; padding:16px; z-index:10; }
   .pixbox .card { width:100%; max-width:420px; max-height:100%; overflow:auto; margin:0; text-align:center; }
   .qr { background:#fff; border-radius:12px; padding:10px; width:240px; height:240px; margin:12px auto; }
@@ -73,10 +78,13 @@
       </div>
     </div>
     <div id="pixTotais" hidden>
+      <p class="mut small" style="margin:14px 0 0">Marque na lista abaixo as parcelas que quer pagar: o valor é somado e o Pix sai com o total. Ou pague de uma vez:</p>
       <button class="bt pix" id="pixVenc" type="button"></button>
       <button class="bt pix" id="pixTudo" type="button"></button>
     </div>
-    <div class="card" id="lista"></div>
+    <div class="card" id="lista">
+    </div>
+    <div class="barra" id="barraSel" hidden><button class="bt pix" id="pixSel" type="button"></button></div>
     <p class="mut small" id="nota"></p>
     <a class="bt zap" id="zap" target="_blank" rel="noopener" hidden>Falar com a loja no WhatsApp</a>
     <button class="bt sec" id="sair" type="button">Consultar outro CPF</button>
@@ -194,6 +202,18 @@ function pixCodigo(valor, txid) {
   return s + crc16(s);
 }
 let clienteNome = '';
+let selecao = [];
+function atualizarSel() {
+  const marcadas = selecao.filter(x => x.cx.checked);
+  const soma = Math.round(marcadas.reduce((t, x) => t + x.p.atual, 0) * 100) / 100;
+  $('barraSel').hidden = !marcadas.length;
+  $('pixSel').textContent = 'Pagar ' + (marcadas.length === 1 ? '1 parcela' : marcadas.length + ' parcelas') + ' com Pix (' + moeda(soma) + ')';
+  $('pixSel').onclick = () => {
+    const desc = (marcadas.length === 1 ? 'Parcela ' : 'Parcelas ') + marcadas.map(x => x.n).join(', ');
+    const txid = marcadas.length === 1 ? 'KB' + marcadas[0].p.loja + soDigitos(marcadas[0].p.parcela) : 'KB' + marcadas.length + 'P' + soDigitos(marcadas[0].p.parcela);
+    abrirPix(soma, desc, txid);
+  };
+}
 function abrirPix(valor, desc, txid) {
   const cod = pixCodigo(valor, txid);
   const qr = qrcode(0, 'M');
@@ -229,13 +249,21 @@ function mostrar(r) {
   const ps = r.parcelas.slice().sort((a, b) => data(a.venc) - data(b.venc));
   let vencido = 0, aVencer = 0;
   $('lista').innerHTML = '';
+  selecao = [];
   for (const p of ps) {
     const atrasada = data(p.venc) < hoje;
     atrasada ? vencido += p.atual : aVencer += p.atual;
     const el = document.createElement('div');
     el.className = 'parc';
     const n = p.parcela.split(' - ')[1] || p.parcela;
-    el.innerHTML = '<div><div><b></b><span class="tag"></span></div><div class="mut small"></div></div><div class="v"></div>';
+    el.innerHTML = '<label><input type="checkbox" class="marca"><div><div><b></b><span class="tag"></span></div><div class="mut small"></div></div></label><div class="v"></div>';
+    const cx = el.querySelector('.marca');
+    if (!PIX_CHAVE || !(p.atual > 0)) cx.remove();
+    else {
+      cx.setAttribute('aria-label', 'Selecionar parcela ' + n + ' para pagar com Pix');
+      cx.addEventListener('change', () => { el.classList.toggle('sel', cx.checked); atualizarSel(); });
+      selecao.push({ cx, p, n });
+    }
     el.querySelector('b').textContent = 'Vence ' + p.venc;
     const tag = el.querySelector('.tag');
     tag.textContent = atrasada ? 'Vencida' : 'A vencer';
@@ -243,15 +271,6 @@ function mostrar(r) {
     el.querySelector('.small').textContent = 'Parcela ' + n + ' · compra de ' + p.venda + ' · ' + (LOJAS[p.loja] || 'Loja ' + p.loja) +
       (p.juros > 0 ? ' · inclui ' + moeda(p.juros) + ' de juros' : '');
     el.querySelector('.v').textContent = moeda(p.atual);
-    if (PIX_CHAVE && p.atual > 0) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'bt pix peq';
-      b.textContent = 'Pagar com Pix';
-      b.addEventListener('click', () => abrirPix(p.atual, 'Parcela ' + n + ' · vence ' + p.venc, 'KB' + p.loja + soDigitos(p.parcela)));
-      el.querySelector('.v').appendChild(document.createElement('br'));
-      el.querySelector('.v').appendChild(b);
-    }
     $('lista').appendChild(el);
   }
   $('ola').textContent = 'Olá, ' + r.nome.split(' ')[0].charAt(0) + r.nome.split(' ')[0].slice(1).toLowerCase() + '!';
@@ -264,6 +283,7 @@ function mostrar(r) {
   $('pixVenc').hidden = venc <= 0 || venc === tot;
   $('pixVenc').textContent = 'Pagar o vencido com Pix (' + moeda(venc) + ')';
   $('pixVenc').onclick = () => abrirPix(venc, 'Parcelas vencidas', 'KBVENCIDO');
+  atualizarSel();
   $('pixTudo').textContent = 'Pagar tudo com Pix (' + moeda(tot) + ')';
   $('pixTudo').onclick = () => abrirPix(tot, 'Total em aberto', 'KBTOTAL');
   $('nota').textContent = 'Valores atualizados em ' + dados.atualizadoEm + '. Pagamentos feitos depois dessa data ainda não aparecem. O valor final é confirmado no caixa.';
